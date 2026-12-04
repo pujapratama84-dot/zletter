@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zletter - Kirim Surat Anonim</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>body{background:#0f0f1a;color:white;font-family:sans-serif}.chat-bubble{background:#2a2a3d}</style>
+</head>
+<body class="min-h-screen flex flex-col max-w-md mx-auto p-4">
+<h1 class="text-3xl font-black text-center py-4">Zletter</h1>
+<p class="text-center text-gray-400 text-sm mb-4">Kirim surat anonim, realtime!</p>
+<div id="login" class="bg-white/10 p-4 rounded-2xl">
+<label class="text-sm">Nama kamu (boleh samaran):</label>
+<input id="namaInput" class="w-full mt-2 p-3 rounded-xl text-black" placeholder="cth: Pratama">
+<button onclick="masuk()" class="w-full mt-3 bg-purple-600 py-3 rounded-xl font-bold">Masuk ke Zletter</button>
+</div>
+<div id="chatArea" class="hidden flex-1 flex flex-col">
+<div id="pesanList" class="flex-1 overflow-y-auto space-y-3 pb-4 h-[55vh]"></div>
+<div class="flex gap-2">
+<input id="pesanInput" class="flex-1 p-3 rounded-xl text-black" placeholder="Tulis suratmu...">
+<button onclick="kirim()" class="bg-purple-600 px-5 rounded-xl font-bold">Kirim</button>
+</div></div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getDatabase, ref, push, onChildAdded } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+const firebaseConfig = {
+apiKey: "AIzaSyDfAEFgwLaBT1TPhKUg1-hcUFNw4R6J0Ao",
+authDomain: "zletter-acead.firebaseapp.com",
+projectId: "zletter-acead",
+storageBucket: "zletter-acead.firebasestorage.app",
+messagingSenderId: "845235327563",
+appId: "1:845235327563:web:9c662ddec4ac01f736b3ce",
+measurementId: "G-WMVXQ4PG8H",
+databaseURL: "https://zletter-acead-default-rtdb.asia-southeast1.firebasedatabase.app"
+};
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+let nama = "";
+window.masuk = () => {
+nama = document.getElementById('namaInput').value || "Anonim";
+document.getElementById('login').classList.add('hidden');
+document.getElementById('chatArea').classList.remove('hidden');
+}
+window.kirim = () => {
+const input = document.getElementById('pesanInput');
+if(!input.value) return;
+push(ref(db, 'pesan'), { nama, teks: input.value, waktu: Date.now() });
+input.value = "";
+}
+onChildAdded(ref(db, 'pesan'), (snap) => {
+const d = snap.val();
+const div = document.createElement('div');
+div.className = 'chat-bubble p-3 rounded-2xl';
+div.innerHTML = `<b class="text-purple-300 text-sm">${d.nama}</b><p>${d.teks}</p>`;
+document.getElementById('pesanList').appendChild(div);
+document.getElementById('pesanList').scrollTop = 99999;
+});
+</script>
+</body>
+</html>
