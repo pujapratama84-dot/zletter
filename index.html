@@ -5,22 +5,44 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Zletter - Kirim Surat Anonim</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<style>body{background:#0f0f1a;color:white;font-family:sans-serif}.chat-bubble{background:#2a2a3d}</style>
+<style>body{background:#0f0f1a;color:white;font-family:sans-serif}.chat-bubble{background:#2a2a3d}img,video{border-radius:12px;max-width:100%}</style>
 </head>
 <body class="min-h-screen flex flex-col max-w-md mx-auto p-4">
 <h1 class="text-3xl font-black text-center py-4">Zletter</h1>
 <p class="text-center text-gray-400 text-sm mb-4">Kirim surat anonim, realtime!</p>
+
 <div id="login" class="bg-white/10 p-4 rounded-2xl">
 <label class="text-sm">Nama kamu (boleh samaran):</label>
 <input id="namaInput" class="w-full mt-2 p-3 rounded-xl text-black" placeholder="cth: Pratama">
 <button onclick="masuk()" class="w-full mt-3 bg-purple-600 py-3 rounded-xl font-bold">Masuk ke Zletter</button>
 </div>
+
 <div id="chatArea" class="hidden flex-1 flex flex-col">
-<div id="pesanList" class="flex-1 overflow-y-auto space-y-3 pb-4 h-[55vh]"></div>
-<div class="flex gap-2">
+<div id="pesanList" class="flex-1 overflow-y-auto space-y-3 pb-4 h-[52vh]"></div>
+
+<div id="preview" class="hidden mb-2 relative bg-black/40 p-2 rounded-xl">
+<span id="previewText" class="text-xs text-gray-300">File siap dikirim</span>
+<button onclick="batalFile()" class="absolute top-1 right-2 text-red-400 font-bold">x</button>
+<img id="previewImg" class="hidden mt-2 max-h-40">
+<video id="previewVid" class="hidden mt-2 max-h-40" controls></video>
+<audio id="previewAudio" class="hidden mt-2 w-full" controls></audio>
+</div>
+<p id="status" class="text-xs text-yellow-300 mb-2 hidden"></p>
+
+<div class="flex gap-2 items-center">
 <input id="pesanInput" class="flex-1 p-3 rounded-xl text-black" placeholder="Tulis suratmu...">
-<button onclick="kirim()" class="bg-purple-600 px-5 rounded-xl font-bold">Kirim</button>
-</div></div>
+<button onclick="kirim()" class="bg-purple-600 px-5 py-3 rounded-xl font-bold">Kirim</button>
+</div>
+<div class="flex gap-2 mt-2">
+<button onclick="document.getElementById('fotoInput').click()" class="flex-1 bg-white/10 py-2.5 rounded-xl text-sm">📷 Foto</button>
+<button onclick="document.getElementById('videoInput').click()" class="flex-1 bg-white/10 py-2.5 rounded-xl text-sm">🎥 Video</button>
+<button id="vnBtn" onclick="toggleVN()" class="flex-1 bg-red-500/80 py-2.5 rounded-xl text-sm font-bold">🎤 Voice Note</button>
+</div>
+<p class="text-[11px] text-gray-400 mt-2 text-center">Foto max 5MB • Video max 8MB • VN klik 1x rekam, klik lagi berhenti</p>
+<input type="file" id="fotoInput" accept="image/*" class="hidden">
+<input type="file" id="videoInput" accept="video/*" class="hidden">
+</div>
+
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getDatabase, ref, push, onChildAdded } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
@@ -37,22 +59,81 @@ databaseURL: "https://zletter-acead-default-rtdb.asia-southeast1.firebasedatabas
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 let nama = "";
+let pendingMedia = null;
+let pendingType = null;
+let mediaRecorder = null;
+let audioChunks = [];
+let isRecording = false;
+
 window.masuk = () => {
 nama = document.getElementById('namaInput').value || "Anonim";
 document.getElementById('login').classList.add('hidden');
 document.getElementById('chatArea').classList.remove('hidden');
 }
+
+function showPreview(type){
+  document.getElementById('preview').classList.remove('hidden');
+  document.getElementById('previewImg').classList.add('hidden');
+  document.getElementById('previewVid').classList.add('hidden');
+  document.getElementById('previewAudio').classList.add('hidden');
+  if(type==='image'){ document.getElementById('previewImg').src=pendingMedia; document.getElementById('previewImg').classList.remove('hidden'); document.getElementById('previewText').innerText='📷 Foto siap dikirim'; }
+  if(type==='video'){ document.getElementById('previewVid').src=pendingMedia; document.getElementById('previewVid').classList.remove('hidden'); document.getElementById('previewText').innerText='🎥 Video siap dikirim'; }
+  if(type==='audio'){ document.getElementById('previewAudio').src=pendingMedia; document.getElementById('previewAudio').classList.remove('hidden'); document.getElementById('previewText').innerText='🎤 Voice Note siap dikirim'; }
+}
+window.batalFile = () => { pendingMedia=null; pendingType=null; document.getElementById('preview').classList.add('hidden'); }
+
+function fileToDataURL(file){ return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); }); }
+function compressImage(file){ return new Promise((res,rej)=>{ const img=new Image(); const url=URL.createObjectURL(file); img.onload=()=>{ const canvas=document.createElement('canvas'); let w=img.width,h=img.height; const max=800; if(w>max){ h=h*max/w; w=max; } canvas.width=w; canvas.height=h; canvas.getContext('2d').drawImage(img,0,0,w,h); res(canvas.toDataURL('image/jpeg',0.7)); URL.revokeObjectURL(url); }; img.onerror=rej; img.src=url; }); }
+
+document.getElementById('fotoInput').addEventListener('change', async (e)=>{
+  const f=e.target.files[0]; if(!f) return;
+  if(f.size>5*1024*1024){ alert('Foto kegedean, max 5MB'); return; }
+  document.getElementById('status').innerText='Mengompres foto...'; document.getElementById('status').classList.remove('hidden');
+  pendingMedia=await compressImage(f); pendingType='image'; showPreview('image');
+  document.getElementById('status').classList.add('hidden'); e.target.value='';
+});
+document.getElementById('videoInput').addEventListener('change', async (e)=>{
+  const f=e.target.files[0]; if(!f) return;
+  if(f.size>8*1024*1024){ alert('Video kegedean, max 8MB. Potong / kirim video pendek ya'); return; }
+  document.getElementById('status').innerText='Memproses video...'; document.getElementById('status').classList.remove('hidden');
+  pendingMedia=await fileToDataURL(f); pendingType='video'; showPreview('video');
+  document.getElementById('status').classList.add('hidden'); e.target.value='';
+});
+
+window.toggleVN = async () => {
+  const btn=document.getElementById('vnBtn');
+  if(!isRecording){
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      mediaRecorder=new MediaRecorder(stream); audioChunks=[];
+      mediaRecorder.ondataavailable=e=>{ if(e.data.size>0) audioChunks.push(e.data); };
+      mediaRecorder.onstop=async ()=>{
+        const blob=new Blob(audioChunks,{type:'audio/webm'});
+        pendingMedia=await fileToDataURL(blob); pendingType='audio'; showPreview('audio');
+        stream.getTracks().forEach(t=>t.stop());
+      };
+      mediaRecorder.start(); isRecording=true; btn.innerText='⏹️ Stop VN'; btn.classList.add('bg-red-600');
+    }catch(err){ alert('Izin mic ditolak / mic tidak tersedia'); }
+  } else {
+    mediaRecorder.stop(); isRecording=false; btn.innerText='🎤 Voice Note'; btn.classList.remove('bg-red-600');
+  }
+};
+
 window.kirim = () => {
-const input = document.getElementById('pesanInput');
-if(!input.value) return;
-push(ref(db, 'pesan'), { nama, teks: input.value, waktu: Date.now() });
-input.value = "";
+  const input = document.getElementById('pesanInput');
+  if(!input.value && !pendingMedia) return;
+  push(ref(db, 'pesan'), { nama, teks: input.value || "", media: pendingMedia || "", mediaType: pendingType || "", waktu: Date.now() });
+  input.value=""; batalFile();
 }
 onChildAdded(ref(db, 'pesan'), (snap) => {
 const d = snap.val();
 const div = document.createElement('div');
 div.className = 'chat-bubble p-3 rounded-2xl';
-div.innerHTML = `<b class="text-purple-300 text-sm">${d.nama}</b><p>${d.teks}</p>`;
+let mediaHtml='';
+if(d.mediaType==='image') mediaHtml=`<img src="${d.media}" class="mt-2">`;
+if(d.mediaType==='video') mediaHtml=`<video src="${d.media}" controls class="mt-2"></video>`;
+if(d.mediaType==='audio') mediaHtml=`<audio src="${d.media}" controls class="mt-2 w-full"></audio>`;
+div.innerHTML = `<b class="text-purple-300 text-sm">${d.nama}</b>${d.teks?`<p>${d.teks}</p>`:''}${mediaHtml}`;
 document.getElementById('pesanList').appendChild(div);
 document.getElementById('pesanList').scrollTop = 99999;
 });
